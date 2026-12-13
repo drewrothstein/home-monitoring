@@ -264,14 +264,14 @@ def fetch_hourly_power_profile(
     """Average production/consumption kW by hour-of-day (local timezone) for daily charts."""
     sql = """
     SELECT
-      EXTRACT(HOUR FROM timestamp AT TIME ZONE %(tz)s)::int AS hour,
+      EXTRACT(HOUR FROM (timestamp AT TIME ZONE 'UTC') AT TIME ZONE %(tz)s)::int AS hour,
       AVG(COALESCE(power_produced, 0)) / 1000.0 AS production_kw,
       AVG(COALESCE(power_consumed, 0)) / 1000.0 AS consumption_kw
     FROM power_readings
     WHERE location_id = %(location_id)s
       AND timestamp >= %(start_utc)s
       AND timestamp < %(end_utc)s
-    GROUP BY EXTRACT(HOUR FROM timestamp AT TIME ZONE %(tz)s)
+    GROUP BY EXTRACT(HOUR FROM (timestamp AT TIME ZONE 'UTC') AT TIME ZONE %(tz)s)
     ORDER BY hour
     """
     params = {
@@ -434,14 +434,14 @@ def fetch_pool_temp_air_profile(
     """Average pool and air temperature by hour-of-day (local tz) for daily pool charts."""
     sql = """
     SELECT
-      EXTRACT(HOUR FROM timestamp AT TIME ZONE %(tz)s)::int AS hour,
+      EXTRACT(HOUR FROM (timestamp AT TIME ZONE 'UTC') AT TIME ZONE %(tz)s)::int AS hour,
       AVG(pool_temp) FILTER (WHERE pool_temp IS NOT NULL) AS pool_temp_f,
       AVG(air_temp) FILTER (WHERE air_temp IS NOT NULL) AS air_temp_f
     FROM pool_readings
     WHERE location_id = %(location_id)s
       AND timestamp >= %(start_utc)s
       AND timestamp < %(end_utc)s
-    GROUP BY EXTRACT(HOUR FROM timestamp AT TIME ZONE %(tz)s)
+    GROUP BY EXTRACT(HOUR FROM (timestamp AT TIME ZONE 'UTC') AT TIME ZONE %(tz)s)
     ORDER BY hour
     """
     params = {
