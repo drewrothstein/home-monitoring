@@ -533,14 +533,18 @@ WHERE pr.timestamp >= $__timeFrom() AND pr.timestamp <= $__timeTo()
 ORDER BY pr.timestamp"""
 
 
-SQL_CURRENT_PROPANE_LEVEL = """-- Latest reading per tank (one row per site + device); readings may repeat per timestamp
+def _sql_current_propane(value_sql: str) -> str:
+    """Generate SQL for the latest reading per tank, returning "Tank" plus one value column.
+
+    Grafana labels each row with "Tank" alone only when there is a single numeric column.
+    """
+    return f"""-- Latest reading per tank (one row per site + device); readings may repeat per timestamp
 WITH latest AS (
   SELECT DISTINCT ON (pr.location_id, pr.device_id)
     l.name AS site,
     pr.source,
     pr.tank_level_percent,
-    pr.tank_level_gallons,
-    pr.capacity_gallons
+    pr.tank_level_gallons
   FROM propane_readings pr
   JOIN locations l ON pr.location_id = l.id
   WHERE l.name IN ($location)
@@ -549,11 +553,15 @@ WITH latest AS (
 SELECT
   CASE WHEN COUNT(*) OVER (PARTITION BY site) > 1 THEN site || ' - ' || source ELSE site END
     AS "Tank",
-  COALESCE(tank_level_percent, 0) AS "Tank Level (%)",
-  COALESCE(tank_level_gallons, 0) AS "Gallons",
-  COALESCE(capacity_gallons, 500) AS "Capacity"
+  {value_sql}
 FROM latest
 ORDER BY "Tank" """
+
+
+SQL_CURRENT_PROPANE_LEVEL = _sql_current_propane(
+    'COALESCE(tank_level_percent, 0) AS "Tank Level (%)"'
+)
+SQL_CURRENT_PROPANE_GALLONS = _sql_current_propane('COALESCE(tank_level_gallons, 0) AS "Gallons"')
 
 SQL_PROPANE_LEVEL_TIMESERIES = """SELECT * FROM (
   -- Historical data points
@@ -3181,28 +3189,8 @@ def create_panels(all_day_timezone: str = DEFAULT_ANNOTATIONS_ALL_DAY_TZ) -> lis
                         ],
                     },
                     "unit": "percent",
-                    "displayName": "${__data.fields.Tank}",
                 },
-                "overrides": [
-                    {
-                        "matcher": {"id": "byName", "options": "Gallons"},
-                        "properties": [
-                            {
-                                "id": "custom.hideFrom",
-                                "value": {"tooltip": False, "viz": True, "legend": False},
-                            },
-                        ],
-                    },
-                    {
-                        "matcher": {"id": "byName", "options": "Capacity"},
-                        "properties": [
-                            {
-                                "id": "custom.hideFrom",
-                                "value": {"tooltip": False, "viz": True, "legend": False},
-                            },
-                        ],
-                    },
-                ],
+                "overrides": [],
             },
             "options": {
                 "minVizHeight": 75,
@@ -3229,7 +3217,7 @@ def create_panels(all_day_timezone: str = DEFAULT_ANNOTATIONS_ALL_DAY_TZ) -> lis
     panels.append(
         stat_panel(
             title="Propane (Gallons)",
-            sql=SQL_CURRENT_PROPANE_LEVEL,
+            sql=SQL_CURRENT_PROPANE_GALLONS,
             pos=GridPos(h=8, w=6, x=6, y=77),
             panel_id=22,
             thresholds=[
@@ -3246,26 +3234,6 @@ def create_panels(all_day_timezone: str = DEFAULT_ANNOTATIONS_ALL_DAY_TZ) -> lis
             color_mode="none",
             graph_mode="none",
             description="Current propane per tank in gallons (one value per site/tank)",
-            overrides=[
-                {
-                    "matcher": {"id": "byName", "options": "Tank Level (%)"},
-                    "properties": [
-                        {
-                            "id": "custom.hideFrom",
-                            "value": {"tooltip": True, "viz": True, "legend": True},
-                        },
-                    ],
-                },
-                {
-                    "matcher": {"id": "byName", "options": "Capacity"},
-                    "properties": [
-                        {
-                            "id": "custom.hideFrom",
-                            "value": {"tooltip": False, "viz": True, "legend": True},
-                        },
-                    ],
-                },
-            ],
         )
     )
     # One value per row (tank), labelled by the query's "Tank" column
@@ -3274,7 +3242,6 @@ def create_panels(all_day_timezone: str = DEFAULT_ANNOTATIONS_ALL_DAY_TZ) -> lis
         "calcs": ["lastNotNull"],
         "fields": "/^Gallons$/",
     }
-    panels[-1]["fieldConfig"]["defaults"]["displayName"] = "${__data.fields.Tank}"
 
     # Propane Tank Level Timeseries
     panels.append(
