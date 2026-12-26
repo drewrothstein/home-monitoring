@@ -1,5 +1,7 @@
 """Unit tests for dashboard generation."""
 
+import re
+
 import pytest
 from grafanalib.core import GridPos, SqlTarget
 
@@ -103,20 +105,29 @@ class TestPropaneMultiTank:
     """Propane gauge/stat show one value per tank across sites."""
 
     def test_current_propane_sql_returns_one_row_per_tank(self):
-        from scripts.generate_dashboard import SQL_CURRENT_PROPANE_LEVEL as sql
+        from scripts.generate_dashboard import (
+            SQL_CURRENT_PROPANE_GALLONS,
+            SQL_CURRENT_PROPANE_LEVEL,
+        )
 
-        assert "LIMIT 1" not in sql
-        assert "DISTINCT ON (pr.location_id, pr.device_id)" in sql
-        assert 'AS "Tank"' in sql
-        assert "$location" in sql
+        for sql in (SQL_CURRENT_PROPANE_LEVEL, SQL_CURRENT_PROPANE_GALLONS):
+            assert "LIMIT 1" not in sql
+            assert "DISTINCT ON (pr.location_id, pr.device_id)" in sql
+            assert 'AS "Tank"' in sql
+            assert "$location" in sql
 
     def test_propane_panels_show_each_tank(self):
         panels = {p["id"]: p for p in create_panels()}
-        for panel_id, field in ((21, "Tank Level"), (22, "Gallons")):
+        for panel_id, field in ((21, "Tank Level (%)"), (22, "Gallons")):
             panel = panels[panel_id]
             assert panel["options"]["reduceOptions"]["values"] is True
-            assert field in panel["options"]["reduceOptions"]["fields"]
-            assert panel["fieldConfig"]["defaults"]["displayName"] == "${__data.fields.Tank}"
+            pattern = panel["options"]["reduceOptions"]["fields"].strip("/")
+            assert re.search(pattern, field)
+            # Grafana matches the pattern against the display name, so setting one hides the data
+            assert "displayName" not in panel["fieldConfig"]["defaults"]
+            # A single value column keeps each row labelled by "Tank" alone
+            final_select = panel["targets"][0]["rawSql"].rsplit("SELECT", 1)[1]
+            assert re.findall(r'AS "([^"]+)"', final_select) == ["Tank", field]
 
 
 class TestSqlCurrentProductionConsumptionExport:
