@@ -2399,6 +2399,54 @@ def get_span_panel_token_by_host(panel_host: str) -> Optional[Dict[str, Any]]:
             return dict(row) if row else None
 
 
+def get_span_panel_token_by_serial(panel_serial: str) -> Optional[Dict[str, Any]]:
+    """
+    Get token for a Span panel by serial number.
+
+    Args:
+        panel_serial: Serial number of the panel
+
+    Returns:
+        Dictionary with token info, or None if not found
+    """
+    with get_connection() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                """
+                SELECT panel_serial, panel_host, panel_name, token, token_created_at, location_id
+                FROM span_panel_tokens
+                WHERE panel_serial = %s
+                """,
+                (panel_serial,),
+            )
+            row = cur.fetchone()
+            return dict(row) if row else None
+
+
+def update_span_panel_host(panel_serial: str, panel_host: str) -> bool:
+    """
+    Update the stored host for a Span panel, leaving its token untouched.
+
+    Args:
+        panel_serial: Serial number of the panel
+        panel_host: New IP address or hostname of the panel
+
+    Returns:
+        True if a token record was updated, False if not found
+    """
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE span_panel_tokens
+                SET panel_host = %s, updated_at = NOW()
+                WHERE panel_serial = %s
+                """,
+                (panel_host, panel_serial),
+            )
+            return cur.rowcount > 0
+
+
 def get_all_span_panel_tokens() -> List[Dict[str, Any]]:
     """
     Get all stored Span panel tokens.

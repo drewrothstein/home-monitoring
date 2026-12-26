@@ -4,6 +4,7 @@ Main data fetcher service that orchestrates data collection from all APIs.
 
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 import psutil
 
@@ -41,6 +42,7 @@ from home_monitor.database import (
     get_latest_propane_reading,
     get_propane_reading_exists,
     get_span_panel_token_by_host,
+    get_span_panel_token_by_serial,
     get_sprinkler_run_exists,
     init_database,
     insert_aranet_readings,
@@ -59,6 +61,7 @@ from home_monitor.database import (
     insert_water_reading,
     prune_fetch_run_summaries,
     update_fetch_run_summary,
+    update_span_panel_host,
     upsert_aranet_sensors,
     upsert_span_panel_token,
 )
@@ -1182,6 +1185,43 @@ def fetch_iaqualink_data(site_name: str, site_config: dict, location_id: int):
         logger.error(f"[iAqualink] Error fetching data for {site_name}: {e}", exc_info=True)
 
 
+def _find_span_token_for_moved_panel(panel_host: str, panel_name: str) -> Optional[dict]:
+    """
+    Find the stored token for a Span panel whose IP address changed.
+
+    Tokens belong to the panel, not its address, so read the serial from the panel's
+    unauthenticated status endpoint, match it to a stored token, and save the new host.
+
+    Args:
+        panel_host: Host from sites.json that has no stored token
+        panel_name: Panel name (for logging)
+
+    Returns:
+        Token record, or None if the panel is unreachable or was never registered
+    """
+    from home_monitor.apis.span import SpanPanelClient
+
+    try:
+        status = SpanPanelClient(panel_host=panel_host, panel_name=panel_name).get_status()
+        panel_serial = status.get("system", {}).get("serial")
+        if not panel_serial:
+            return None
+
+        token_data = get_span_panel_token_by_serial(panel_serial)
+        if not token_data:
+            return None
+
+        update_span_panel_host(panel_serial, panel_host)
+        logger.info(
+            f"[Span] Panel '{panel_name}' ({panel_serial}) moved from "
+            f"{token_data.get('panel_host')} to {panel_host}; updated stored host"
+        )
+        return {**token_data, "panel_host": panel_host}
+    except Exception as e:
+        logger.warning(f"[Span] Could not identify panel '{panel_name}' at {panel_host}: {e}")
+        return None
+
+
 def fetch_span_data(site_name: str, site_config: dict, location_id: int):
     """
     Fetch data from Span Power Panel local APIs and store in database.
@@ -1223,6 +1263,8 @@ def fetch_span_data(site_name: str, site_config: dict, location_id: int):
 
             # Get token from database
             token_data = get_span_panel_token_by_host(panel_host)
+            if not token_data:
+                token_data = _find_span_token_for_moved_panel(panel_host, panel_name)
             if not token_data:
                 logger.warning(
                     f"[Span] No token found for panel at {panel_host}. "
