@@ -74,7 +74,7 @@ Home Assistant is a fantastic home automation platform, but Home Monitor serves 
 
 - **Python-based**: Easy to extend with new API integrations following established patterns
 - **Version-controlled dashboards**: Dashboard configuration is generated from Python code, making changes trackable and reviewable
-- **Docker-native**: Simple deployment using Docker Compose, with easy remote deployment to Raspberry Pi or other hosts
+- **Docker-native**: Simple deployment using Docker Compose, with easy remote deployment to any SSH-accessible Docker host
 
 ### When to Use Home Assistant Instead
 
@@ -234,14 +234,14 @@ OPENWEATHER_API_KEY_NY=ny_specific_key
 
 #### Remote Deployment Configuration (Optional)
 
-If you plan to deploy to a remote host (Raspberry Pi, etc.), you can configure these in your `.env` file to keep your personal settings private:
+If you plan to deploy to a remote host (mini PC, NAS, Raspberry Pi, etc.), you can configure these in your `.env` file to keep your personal settings private:
 
 ```bash
 # Remote host SSH connection string
-DEPLOY_HOST=pi@raspberry-pi.local
+DEPLOY_HOST=user@home-server.local
 
 # Remote host project directory path (absolute path)
-DEPLOY_CONFIG_PATH=/home/pi/home-monitor
+DEPLOY_CONFIG_PATH=/home/user/home-monitor
 ```
 
 These values are automatically read by the Makefile. If not set, defaults are used (see `env.example` for details).
@@ -421,53 +421,45 @@ make fetch
 make server
 ```
 
-### Remote Deployment (Raspberry Pi)
+### Remote Deployment
 
-Deploy to a Raspberry Pi or any SSH-accessible host using Docker Context. This builds and runs containers directly on the remote machine—no registry or image transfer needed.
+Deploy to any SSH-accessible Docker host (mini PC, NAS, Raspberry Pi, etc.). `make deploy` syncs the project to the host with `rsync` and builds and runs the containers there over SSH, so no registry or image transfer is needed, and images are built for the host's own CPU architecture.
 
 #### Prerequisites
 
-1. **SSH key-based auth** to your Pi (password-less login)
-2. **Docker installed** on the Pi
-3. **Docker Compose plugin** installed on the Pi
+1. **SSH key-based auth** to the host (password-less login)
+2. **Docker installed** on the host, with your user in the `docker` group
+3. **Docker Compose plugin** installed on the host
 
 ```bash
 # If you haven't set up SSH keys:
 ssh-keygen -t ed25519  # Generate key (skip if you have one)
-ssh-copy-id pi@raspberry-pi.local  # Copy to Pi
+ssh-copy-id user@home-server.local
 
 # Verify you can connect without a password:
-ssh pi@raspberry-pi.local "docker --version"
+ssh user@home-server.local "docker --version"
 ```
 
-#### One-Time Setup
+#### Configuration
 
 Configure the remote host in your `.env` file (recommended) or override via command line:
 
 ```bash
 # In .env file (keeps your personal settings private)
-DEPLOY_HOST=pi@raspberry-pi.local
-DEPLOY_CONFIG_PATH=/home/pi/home-monitor
+DEPLOY_HOST=user@home-server.local      # or an SSH config alias
+DEPLOY_CONFIG_PATH=/home/user/home-monitor
 ```
 
 Or override via command line:
 ```bash
-make deploy-setup DEPLOY_HOST=pi@192.168.1.100
-```
-
-Then create the Docker context:
-
-```bash
-make deploy-setup
-# Or with a custom host:
-make deploy-setup DEPLOY_HOST=pi@192.168.1.100
+make deploy DEPLOY_HOST=user@192.168.1.100 DEPLOY_CONFIG_PATH=/home/user/home-monitor
 ```
 
 #### Deploying
 
 ```bash
-# Deploy (builds on Pi and starts containers)
-make deploy-remote
+# Full deploy: sync files, rebuild, and restart everything
+make deploy
 
 # View logs
 make infra-logs-remote
@@ -504,19 +496,26 @@ make deploy-exec-remote SERVICE=postgres
 # Check connection status
 make deploy-check-remote
 
-# Remove the Docker context
-make deploy-clean-remote
+# Sync files only (no rebuild)
+make deploy-sync-remote
 ```
 
-#### Configuration Files on Pi
+#### Configuration Files on the Host
 
-The `.env` and `sites.json` files must exist on the Pi in the project directory. You can:
+`make deploy` (via `make deploy-sync-remote`) copies the project, including `.env` and `sites.json`, to `DEPLOY_CONFIG_PATH` on the host. TLS certificates are not synced; generate them on the host with `make deploy-generate-certs-remote CERT_HOSTNAME=<name>`.
 
-1. **Clone the repo on the Pi** and copy config files there
-2. **Use `scp`** to copy files: `scp .env sites.json pi@raspberry-pi.local:~/home-monitor/`
-3. **Edit directly on the Pi** via SSH
+Postgres is published on `127.0.0.1` only. To query it, use `make deploy-exec-remote SERVICE=postgres` or the `db-*-remote` targets.
 
-The Docker Context approach runs `docker compose` on the Pi, so it reads config files from the Pi's filesystem.
+#### Moving to a New Host
+
+1. Stop the writers on the old host: `make fetcher-stop-remote reporter-stop-remote` (with the old `DEPLOY_HOST`)
+2. Dump the old database: `ssh OLD "docker exec home-monitor-db pg_dump -U home_monitor -d home_monitor -Fc" > hm-full.dump`
+3. Point `.env` at the new host, then `make deploy-sync-remote`
+4. Start Postgres on the new host and restore: `docker compose -f docker-compose.prod.yml up -d postgres`, then `pg_restore -U home_monitor -d home_monitor --no-owner --no-acl -j 4` inside `home-monitor-db`
+5. Copy the `home-monitor_grafana_data` volume (e.g. `tar` through an `alpine` container)
+6. `make deploy-generate-certs-remote CERT_HOSTNAME=<name>` (if HTTPS is on), then `make deploy`
+
+Keep `DEPLOY_CONFIG_PATH` ending in `home-monitor` so the Compose project name (and volume names) stay `home-monitor_*`.
 
 ### Docker Standalone (Without Compose)
 
@@ -999,7 +998,7 @@ Span Power Panels provide circuit-level power monitoring through a local HTTP AP
    # Local (if panel is on the same network)
    make span-register HOST=192.168.1.200 NAME="Main Panel"
 
-   # Remote (if panel is only accessible from the Pi)
+   # Remote (if panel is only accessible from the deploy host)
    make span-register-remote HOST=192.168.1.200 NAME="Main Panel"
    ```
 

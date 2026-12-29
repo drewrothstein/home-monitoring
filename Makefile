@@ -12,15 +12,15 @@ IMAGE_TAG ?= latest
 # Remote deployment configuration
 # These can be set in .env file to keep your personal values private
 # Defaults are provided for open source users
-DEPLOY_HOST ?= pi@raspberry-pi.local
-DEPLOY_CONFIG_PATH ?= /home/pi/home-monitor
+DEPLOY_HOST ?= user@home-server.local
+DEPLOY_CONFIG_PATH ?= /home/user/home-monitor
 
 # Helper for running docker compose on remote via SSH
 # Usage: $(REMOTE_COMPOSE) up -d"  (note: must end command with closing quote)
 REMOTE_COMPOSE = ssh $(DEPLOY_HOST) "cd $(DEPLOY_CONFIG_PATH) && docker compose -f docker-compose.prod.yml
 
 # Legacy: Docker context (kept for compatibility but SSH is preferred for bind mounts)
-DEPLOY_CONTEXT ?= home-monitor-pi
+DEPLOY_CONTEXT ?= home-monitor-remote
 DEPLOY_COMPOSE := -p home-monitor -f docker-compose.prod.yml
 
 # Database clone configuration
@@ -797,7 +797,7 @@ deploy-setup:  ## [remote] 🔧 One-time setup: create Docker context for remote
 	@docker --context $(DEPLOY_CONTEXT) info --format '{{.Name}}' >/dev/null 2>&1 && \
 		echo "✅ Successfully connected to remote Docker daemon" || \
 		(echo "❌ Failed to connect to Docker daemon." && \
-		 echo "   If Docker was just installed, log out/in on the Pi and retry." && \
+		 echo "   If Docker was just installed, log out/in on the remote host and retry." && \
 		 exit 1)
 	@echo ""
 	@echo "📁 Creating config directory on remote host..."

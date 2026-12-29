@@ -12,7 +12,8 @@ services:
       POSTGRES_PASSWORD: home_monitor_password
       POSTGRES_DB: home_monitor
     ports:
-      - "5432:5432"
+      # Host-local only: containers reach Postgres over the compose network; make db-* targets use docker exec
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -70,7 +71,7 @@ services:
     restart: "no"
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:12.3.1
     container_name: home-monitor-grafana
     depends_on:
       dashboard-gen:
